@@ -283,3 +283,60 @@ fn test_the_device_crc32_matches_the_table_form_over_every_byte() [io]
     test.assert_eq(crcbits.crc32_finish(all), algo.checksum(bytes.from_byte_list(values)))
     test.assert_eq(crcbits.crc32_finish(crcbits.crc32_start()), 0)
     test.assert_eq(crcbits.crc32_step(0, 0x131), crcbits.crc32_step(0, 0x31))
+
+// A 300-byte message of a repeating pattern: long enough that a table-free
+// algorithm builds its table for the call.
+fn long_message() -> Bytes
+    var out = bytes.zeros(300)
+    for i in 0..300
+        out = bytes.set_u8(out, i, (i * 7 + 3) & 0xff)
+    out
+
+// The answer of a byte at a time, which for a table-free algorithm folds
+// each byte in eight steps, never builds a table.
+fn stepped(algo: crc.Crc, msg: Bytes) -> Int
+    var state = algo.start()
+    for i in 0..bytes.len(msg)
+        state = algo.step(state, bytes.byte_at(msg, i) ?? 0)
+    algo.finish(state)
+
+@test
+fn test_a_table_free_algorithm_answers_the_same_over_a_long_message() [io]
+    let msg = long_message()
+    let algos = [crc.crc16_ccitt_false(), crc.crc16_modbus(), crc.crc16_xmodem(),
+                 crc.crc16_arc(), crc.crc16_x25(), crc.crc16_mcrf4xx(),
+                 crc.crc8_nrsc5()]
+    for algo in algos
+        test.assert_eq(list.len(algo.table), 0)
+        test.assert_eq(algo.checksum(msg), stepped(algo, msg))
+        test.assert_eq(algo.checksum(msg), algo.tabled().checksum(msg))
+        test.assert_eq(list.len(algo.tabled().table), 256)
+
+@test
+fn test_a_table_free_algorithm_equals_the_heap_free_functions() [io]
+    let msg = long_message()
+    var s16 = crcbits.crc16_xmodem_start()
+    var arc = crcbits.crc16_arc_start()
+    var x25 = crcbits.crc16_x25_start()
+    var mcrf = crcbits.crc16_mcrf4xx_start()
+    var nrsc = crcbits.crc8_nrsc5_start()
+    for i in 0..bytes.len(msg)
+        let b = bytes.byte_at(msg, i) ?? 0
+        s16 = crcbits.crc16_xmodem_step(s16, b)
+        arc = crcbits.crc16_arc_step(arc, b)
+        x25 = crcbits.crc16_x25_step(x25, b)
+        mcrf = crcbits.crc16_mcrf4xx_step(mcrf, b)
+        nrsc = crcbits.crc8_nrsc5_step(nrsc, b)
+    test.assert_eq(crc.crc16_xmodem().checksum(msg), crcbits.crc16_xmodem_finish(s16))
+    test.assert_eq(crc.crc16_arc().checksum(msg), crcbits.crc16_arc_finish(arc))
+    test.assert_eq(crc.crc16_x25().checksum(msg), crcbits.crc16_x25_finish(x25))
+    test.assert_eq(crc.crc16_mcrf4xx().checksum(msg), crcbits.crc16_mcrf4xx_finish(mcrf))
+    test.assert_eq(crc.crc8_nrsc5().checksum(msg), crcbits.crc8_nrsc5_finish(nrsc))
+
+@test
+fn test_a_table_free_algorithm_over_a_short_message_and_a_range() [io]
+    let msg = bytes.from_str("xx123456789yy")
+    let algo = crc.crc16_xmodem()
+    test.assert_eq(algo.finish(algo.update_range(algo.start(), msg, 2, 9)), 0x31c3)
+    test.assert_eq(crc.crc8_nrsc5().checksum(check_input()), 0xf7)
+    test.assert_eq(crc.crc16_x25().checksum(check_input()), 0x906e)

@@ -49,8 +49,8 @@ use crc
 use std.bytes
 
 fn main() [io]
-    // Build the algorithm once. The constructor computes a 256-entry
-    // table.
+    // Build the algorithm once. The constructor of a 32-bit algorithm
+    // computes a 256-entry table.
     let algo = crc.crc32()
     // The check value of CRC-32, over the nine bytes the catalogue
     // quotes it for.
@@ -123,9 +123,13 @@ answers over the same bytes.
 
 ## The rules a user needs
 
-1. **Build the algorithm once and keep the value.** A constructor
-   computes a 256-entry table. Building one per message costs more than
-   the message.
+1. **Build the algorithm once and keep the value.** A constructor of a
+   32-bit or a 64-bit algorithm computes a 256-entry table, and building
+   one per message costs more than the message. The 8-bit and the 16-bit
+   constructors compute nothing: they fold a byte in eight steps, and a
+   message of 256 bytes or more builds its table for the call, so a
+   one-call checksum of a short frame or a key costs what a hand-written
+   loop costs.
 2. **A `Crc` value holds no running state.** One value serves every
    message and every thread. The running state is an `Int` the caller
    passes through.
@@ -153,7 +157,8 @@ from `crcbits`, which holds no `Crc` value, so its image carries none of the
 host half's type tables. The CRC-32C functions read a
 16-entry table written as code, four bits of a byte at a time. The others
 fold a byte in eight steps and hold no table. All of them allocate
-nothing. The `Crc` value holds its 256-entry table as a list, and its
+nothing. The `Crc` value of a 32-bit or a 64-bit algorithm holds its
+256-entry table as a list, and its
 one-call forms take `Bytes`, so those parts run on a host only. Each of
 them is declared for the host, so a device program that depends on this
 package is built without them.

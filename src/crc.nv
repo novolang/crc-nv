@@ -36,8 +36,10 @@
 // than corrected, because it is the name a reader will be holding when
 // they come looking.
 //
-// A caller builds the algorithm once and keeps the value, because a
-// constructor computes a 256-entry table.  Then it either takes a
+// A caller builds the algorithm once and keeps the value, because the
+// constructor of a 32-bit or a 64-bit algorithm computes a 256-entry table.
+// The constructors of the 8-bit and the 16-bit algorithms compute nothing.
+// Then it either takes a
 // checksum in one call, with `checksum` or `verify`, or feeds the
 // running state one chunk at a time, with `start`, `update` and
 // `finish`.  Each of those carries a worked example below.  Each
@@ -71,10 +73,19 @@ fn table_size() -> Int
 // the width in bits.
 //
 // A constructor builds one.  `crc32()` and the others are the
-// algorithms.  Hold on to what a constructor answers, because the table is
-// computed once per value and building one per message would cost more
-// than the message.  A `Crc` carries no running state, so one value
+// algorithms.  Hold on to what a constructor answers: the table of a 32-bit
+// or a 64-bit algorithm is computed once per value, and building one per
+// message would cost more than the message.  A `Crc` carries no running state, so one value
 // serves every message and every thread.
+//
+// The 8-bit and the 16-bit algorithms hold no table: `table` is empty and
+// `poly` is the generator (the reversed one for a reflected algorithm),
+// from which a byte is folded in eight steps.  A constructor of those then
+// costs nothing, and a one-call checksum of a short message, a frame
+// check or a hash key, is not slower than the loop one writes by hand.  A
+// message of 256 bytes or more builds the table for its own call, which the
+// longer message pays back.  The 32-bit and the 64-bit algorithms hold
+// their table, since a message long enough to want one is their usual case.
 //
 // `reflected` says which end of each byte enters the division first.  A
 // reflected algorithm feeds the least significant bit first and shifts
@@ -83,6 +94,7 @@ fn table_size() -> Int
 // same polynomial, which is why every CRC algorithm names both.
 pub struct Crc
     table: [Int]
+    poly: Int
     initial: Int
     xor_out: Int
     width: Int
@@ -154,7 +166,7 @@ fn msb_table(poly: Int, width: Int) -> [Int]
 // ```
 pub @tier(app)
 fn crc16_ccitt_false() -> Crc
-    Crc { table: msb_table(0x1021, 16), initial: 0xffff, xor_out: 0,
+    Crc { table: [], poly: 0x1021, initial: 0xffff, xor_out: 0,
           width: 16, reflected: false }
 
 // Build CRC-16/MODBUS.  Its parameters are poly 0x8005 reflected, init
@@ -173,7 +185,7 @@ fn crc16_ccitt_false() -> Crc
 // ```
 pub @tier(app)
 fn crc16_modbus() -> Crc
-    Crc { table: reflected_table(0xa001), initial: 0xffff, xor_out: 0,
+    Crc { table: [], poly: 0xa001, initial: 0xffff, xor_out: 0,
           width: 16, reflected: true }
 
 // Build CRC-32.  Its parameters are the IEEE 802.3 polynomial,
@@ -195,7 +207,7 @@ fn crc16_modbus() -> Crc
 // ```
 pub @tier(app)
 fn crc32() -> Crc
-    Crc { table: reflected_table(0xedb88320), initial: 0xffffffff,
+    Crc { table: reflected_table(0xedb88320), poly: 0xedb88320, initial: 0xffffffff,
           xor_out: 0xffffffff, width: 32, reflected: true }
 
 // Build CRC-32C.  Its parameters are the Castagnoli polynomial,
@@ -215,7 +227,7 @@ fn crc32() -> Crc
 // ```
 pub @tier(app)
 fn crc32c() -> Crc
-    Crc { table: reflected_table(0x82f63b78), initial: 0xffffffff,
+    Crc { table: reflected_table(0x82f63b78), poly: 0x82f63b78, initial: 0xffffffff,
           xor_out: 0xffffffff, width: 32, reflected: true }
 
 // Build CRC-16/XMODEM.  Its parameters are poly 0x1021, init 0, no
@@ -235,7 +247,7 @@ fn crc32c() -> Crc
 // ```
 pub @tier(app)
 fn crc16_xmodem() -> Crc
-    Crc { table: msb_table(0x1021, 16), initial: 0, xor_out: 0,
+    Crc { table: [], poly: 0x1021, initial: 0, xor_out: 0,
           width: 16, reflected: false }
 
 // Build CRC-16/ARC.  Its parameters are poly 0x8005 reflected, init 0
@@ -254,7 +266,7 @@ fn crc16_xmodem() -> Crc
 // ```
 pub @tier(app)
 fn crc16_arc() -> Crc
-    Crc { table: reflected_table(0xa001), initial: 0, xor_out: 0,
+    Crc { table: [], poly: 0xa001, initial: 0, xor_out: 0,
           width: 16, reflected: true }
 
 // Build CRC-16/X-25.  Its parameters are poly 0x1021 reflected, init
@@ -273,7 +285,7 @@ fn crc16_arc() -> Crc
 // ```
 pub @tier(app)
 fn crc16_x25() -> Crc
-    Crc { table: reflected_table(0x8408), initial: 0xffff, xor_out: 0xffff,
+    Crc { table: [], poly: 0x8408, initial: 0xffff, xor_out: 0xffff,
           width: 16, reflected: true }
 
 // Build CRC-16/MCRF4XX.  Its parameters are poly 0x1021 reflected, init
@@ -291,7 +303,7 @@ fn crc16_x25() -> Crc
 // ```
 pub @tier(app)
 fn crc16_mcrf4xx() -> Crc
-    Crc { table: reflected_table(0x8408), initial: 0xffff, xor_out: 0,
+    Crc { table: [], poly: 0x8408, initial: 0xffff, xor_out: 0,
           width: 16, reflected: true }
 
 // Build CRC-8/NRSC-5.  Its parameters are poly 0x31, init 0xff, no
@@ -310,7 +322,7 @@ fn crc16_mcrf4xx() -> Crc
 // ```
 pub @tier(app)
 fn crc8_nrsc5() -> Crc
-    Crc { table: msb_table(0x31, 8), initial: 0xff, xor_out: 0,
+    Crc { table: [], poly: 0x31, initial: 0xff, xor_out: 0,
           width: 8, reflected: false }
 
 // Build CRC-32/BZIP2.  Its parameters are poly 0x04c11db7, init
@@ -329,7 +341,7 @@ fn crc8_nrsc5() -> Crc
 // ```
 pub @tier(app)
 fn crc32_bzip2() -> Crc
-    Crc { table: msb_table(0x04c11db7, 32), initial: 0xffffffff,
+    Crc { table: msb_table(0x04c11db7, 32), poly: 0x04c11db7, initial: 0xffffffff,
           xor_out: 0xffffffff, width: 32, reflected: false }
 
 // Build CRC-64/XZ.  Its parameters are poly 0x42f0e1eba9ea3693
@@ -348,7 +360,7 @@ fn crc32_bzip2() -> Crc
 // ```
 pub @tier(app)
 fn crc64_xz() -> Crc
-    Crc { table: reflected_table(0xc96c5795d7870f42), initial: 0 - 1,
+    Crc { table: reflected_table(0xc96c5795d7870f42), poly: 0xc96c5795d7870f42, initial: 0 - 1,
           xor_out: 0 - 1, width: 64, reflected: true }
 
 // Answer the state a CRC-32C message starts from, 0xffffffff.
@@ -428,6 +440,8 @@ impl Crc
     // ```
     @tier(app)
     fn step(self, state: Int, byte: Int) -> Int
+        if list.len(self.table) == 0
+            return self.bit_step(state, byte)
         if self.reflected
             let index = (state ^ byte) & 0xff
             self.table[index] ^ (state >>> 8)
@@ -441,6 +455,42 @@ impl Crc
             let top_byte = state >>> byte_shift
             let index = (top_byte ^ byte) & 0xff
             (self.table[index] ^ (state << 8)) & width_mask(self.width)
+
+    // Fold one byte into a running state in eight steps, with no table.
+    // It answers what `step` answers over a table of the same algorithm.
+    @tier(app)
+    fn bit_step(self, state: Int, byte: Int) -> Int
+        let mask = width_mask(self.width)
+        if self.reflected
+            var running = state ^ (byte & 0xff)
+            for _bit in 0..8
+                if (running & 1) == 1
+                    running = (running >>> 1) ^ self.poly
+                else
+                    running >>>= 1
+            running
+        else
+            let top = 1 << (self.width - 1)
+            let byte_shift = self.width - 8
+            var running = state ^ ((byte & 0xff) << byte_shift)
+            for _bit in 0..8
+                if (running & top) != 0
+                    running = ((running << 1) ^ self.poly) & mask
+                else
+                    running = (running << 1) & mask
+            running
+
+    // The same algorithm with its table built, for a message long enough
+    // to repay the table.
+    @tier(app)
+    fn tabled(self) -> Crc
+        let t = if self.reflected
+            reflected_table(self.poly)
+        else
+            msb_table(self.poly, self.width)
+        Crc { table: t, poly: self.poly, initial: self.initial,
+              xor_out: self.xor_out, width: self.width,
+              reflected: self.reflected }
 
     // Fold every byte of `src` into a running state, and answer the new
     // state.  It reads the caller's buffer and allocates nothing.
@@ -486,8 +536,13 @@ impl Crc
     @tier(app)
     fn update_range(self, state: Int, src: Bytes, off: Int, count: Int) -> Int
         var running = state
+        // A table-free algorithm builds its table for a long message.
+        let algo = if list.len(self.table) == 0 and count >= 256
+            self.tabled()
+        else
+            self
         for i in off..off + count
-            running = self.step(running, bytes.byte_at(src, i) ?? 0)
+            running = algo.step(running, bytes.byte_at(src, i) ?? 0)
         running
 
     // Answer the check value a running state has reached.
