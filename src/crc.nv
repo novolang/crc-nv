@@ -1,4 +1,4 @@
-// crc.nv — cyclic redundancy checks, table driven, four algorithms.
+// crc.nv — cyclic redundancy checks, table driven.
 //
 // A cyclic redundancy check is the remainder left when the message,
 // read as one long binary polynomial, is divided by a fixed generator
@@ -12,14 +12,23 @@
 // The initial state is the value the remainder starts from.  Reflection
 // says which end of each byte enters the division first.  The final xor
 // is the value exclusive-ored into the remainder once the last byte is
-// in.  The four algorithms here are these:
+// in.  The algorithms here are these:
 //
 //   CRC-16/CCITT-FALSE   poly 0x1021, init 0xffff, no reflection
 //   CRC-16/MODBUS        poly 0x8005 reflected, init 0xffff
+//   CRC-16/XMODEM        poly 0x1021, init 0, no reflection
+//   CRC-16/ARC           poly 0x8005 reflected, init 0
+//   CRC-16/X-25          poly 0x1021 reflected, init 0xffff, final xor
+//                        0xffff; the frame check of PPP and HDLC
+//   CRC-16/MCRF4XX       poly 0x1021 reflected, init 0xffff
+//   CRC-8/NRSC-5         poly 0x31, init 0xff, no reflection
 //   CRC-32               poly 0x04c11db7 reflected, the one in zlib,
 //                        PNG, ZIP and Ethernet
+//   CRC-32/BZIP2         poly 0x04c11db7, no reflection, the one in bzip2
 //   CRC-32C              poly 0x1edc6f41 reflected, the Castagnoli
 //                        polynomial used by iSCSI, ext4 and SCTP
+//   CRC-64/XZ            poly 0x42f0e1eba9ea3693 reflected, the one in
+//                        the xz container
 //
 // "CCITT-FALSE" is the name the catalogue of parametrised CRC
 // algorithms gives the variant that is widely called "CRC-16-CCITT" and
@@ -42,12 +51,14 @@
 //
 // A `Crc` holds its table as a list and its one-call forms take
 // `Bytes`, so it needs a heap.  A program with none, such as a
-// microcontroller's firmware, has CRC-32C as three functions over an
-// `Int` state, `crc32c_start`, `crc32c_step` and `crc32c_finish`, whose
-// table is code rather than memory.
+// microcontroller's firmware, uses the module `crcbits`: CRC-32C and the
+// 16-bit and 8-bit algorithms above that a wire format names, as `_start`,
+// `_step` and `_finish` functions over an `Int` state, with no `Crc` value.
+// The three CRC-32C functions are also here under the same names.
 
 use std.bytes
 use std.list
+use crcbits
 
 // How many entries a byte-wise CRC table has.  There is one per
 // possible input byte.
@@ -59,8 +70,8 @@ fn table_size() -> Int
 // state to start from, the value to exclusive-or into the result, and
 // the width in bits.
 //
-// A constructor builds one.  `crc32()` and the three others are the
-// four.  Hold on to what a constructor answers, because the table is
+// A constructor builds one.  `crc32()` and the others are the
+// algorithms.  Hold on to what a constructor answers, because the table is
 // computed once per value and building one per message would cost more
 // than the message.  A `Crc` carries no running state, so one value
 // serves every message and every thread.
@@ -207,38 +218,145 @@ fn crc32c() -> Crc
     Crc { table: reflected_table(0x82f63b78), initial: 0xffffffff,
           xor_out: 0xffffffff, width: 32, reflected: true }
 
-// The CRC-32C register after four zero bits are shifted through a
-// register that holds `i` in its low four bits.  These are the 16
-// entries of the table that the four-bits-at-a-time form reads.  They
-// are a `match` rather than a list, so a device keeps them in its code
-// and builds nothing at start-up.
-@tier(embedded)
-fn crc32c_nibble(i: Int) -> Int
-    match i
-        0  => 0x00000000
-        1  => 0x105ec76f
-        2  => 0x20bd8ede
-        3  => 0x30e349b1
-        4  => 0x417b1dbc
-        5  => 0x5125dad3
-        6  => 0x61c69362
-        7  => 0x7198540d
-        8  => 0x82f63b78
-        9  => 0x92a8fc17
-        10 => 0xa24bb5a6
-        11 => 0xb21572c9
-        12 => 0xc38d26c4
-        13 => 0xd3d3e1ab
-        14 => 0xe330a81a
-        _  => 0xf36e6f75
+// Build CRC-16/XMODEM.  Its parameters are poly 0x1021, init 0, no
+// reflection and no final xor.
+//
+// This is the CRC of the XMODEM file transfer and of the Redis Cluster
+// key slot, and it is the one the MCUmgr serial transport sends.  It is
+// the polynomial of CRC-16/CCITT-FALSE started from 0 rather than
+// 0xffff, so the two answer different numbers over the same bytes.  Its
+// published check value over `123456789` is 0x31c3.
+//
+// ```novo
+// use std.bytes
+//
+// println("${crc.crc16_xmodem().checksum(bytes.from_str("123456789"))}")
+// // 12739, or 0x31c3, the published check value
+// ```
+pub @tier(app)
+fn crc16_xmodem() -> Crc
+    Crc { table: msb_table(0x1021, 16), initial: 0, xor_out: 0,
+          width: 16, reflected: false }
+
+// Build CRC-16/ARC.  Its parameters are poly 0x8005 reflected, init 0
+// and no final xor.
+//
+// This is the CRC-16 that LHA, ARC and the Micro-XRCE-DDS serial
+// transport name.  It is the polynomial of CRC-16/MODBUS started from 0
+// rather than 0xffff.  Its published check value over `123456789` is
+// 0xbb3d.
+//
+// ```novo
+// use std.bytes
+//
+// println("${crc.crc16_arc().checksum(bytes.from_str("123456789"))}")
+// // 47933, or 0xbb3d, the published check value
+// ```
+pub @tier(app)
+fn crc16_arc() -> Crc
+    Crc { table: reflected_table(0xa001), initial: 0, xor_out: 0,
+          width: 16, reflected: true }
+
+// Build CRC-16/X-25.  Its parameters are poly 0x1021 reflected, init
+// 0xffff and a final xor of 0xffff.
+//
+// This is the frame check sequence of HDLC, X.25 and PPP (RFC 1662),
+// which the catalogue also files as CRC-16/IBM-SDLC.  Its published
+// check value over `123456789` is 0x906e.  The two check bytes go on
+// the wire low byte first.
+//
+// ```novo
+// use std.bytes
+//
+// println("${crc.crc16_x25().checksum(bytes.from_str("123456789"))}")
+// // 37998, or 0x906e, the published check value
+// ```
+pub @tier(app)
+fn crc16_x25() -> Crc
+    Crc { table: reflected_table(0x8408), initial: 0xffff, xor_out: 0xffff,
+          width: 16, reflected: true }
+
+// Build CRC-16/MCRF4XX.  Its parameters are poly 0x1021 reflected, init
+// 0xffff and no final xor.
+//
+// This is CRC-16/X-25 without the final xor, and the E2E-CRC of the
+// Bluetooth Reconnection Configuration Service names it.  Its published
+// check value over `123456789` is 0x6f91.
+//
+// ```novo
+// use std.bytes
+//
+// println("${crc.crc16_mcrf4xx().checksum(bytes.from_str("123456789"))}")
+// // 28561, or 0x6f91, the published check value
+// ```
+pub @tier(app)
+fn crc16_mcrf4xx() -> Crc
+    Crc { table: reflected_table(0x8408), initial: 0xffff, xor_out: 0,
+          width: 16, reflected: true }
+
+// Build CRC-8/NRSC-5.  Its parameters are poly 0x31, init 0xff, no
+// reflection and no final xor.
+//
+// This is the CRC-8 of the Sensirion humidity and temperature sensors
+// and of several other I2C parts, which send it after every two data
+// bytes.  Its published check value over `123456789` is 0xf7, and the
+// datasheets' worked example is 0x92 over the two bytes 0xbe 0xef.
+//
+// ```novo
+// use std.bytes
+//
+// println("${crc.crc8_nrsc5().checksum(bytes.from_str("123456789"))}")
+// // 247, or 0xf7, the published check value
+// ```
+pub @tier(app)
+fn crc8_nrsc5() -> Crc
+    Crc { table: msb_table(0x31, 8), initial: 0xff, xor_out: 0,
+          width: 8, reflected: false }
+
+// Build CRC-32/BZIP2.  Its parameters are poly 0x04c11db7, init
+// 0xffffffff, no reflection and a final xor of 0xffffffff.
+//
+// This is the CRC of the bzip2 container.  It has the polynomial of
+// CRC-32 and the opposite bit order, so the two answer different numbers
+// over the same bytes.  Its published check value over `123456789` is
+// 0xfc891918.
+//
+// ```novo
+// use std.bytes
+//
+// println("${crc.crc32_bzip2().checksum(bytes.from_str("123456789"))}")
+// // 4236843288, or 0xfc891918, the published check value
+// ```
+pub @tier(app)
+fn crc32_bzip2() -> Crc
+    Crc { table: msb_table(0x04c11db7, 32), initial: 0xffffffff,
+          xor_out: 0xffffffff, width: 32, reflected: false }
+
+// Build CRC-64/XZ.  Its parameters are poly 0x42f0e1eba9ea3693
+// reflected, with the initial state and the final xor both all ones.
+//
+// This is the CRC-64 of the xz container, and the catalogue also files
+// it as CRC-64/GO-ECMA.  The result is a 64-bit pattern, so a value with
+// the top bit set reads as a negative `Int`.  Its published check value
+// over `123456789` is 0x995dc9bbdf1939fa.
+//
+// ```novo
+// use std.bytes
+//
+// println("${crc.crc64_xz().checksum(bytes.from_str("123456789")) == 0x995dc9bbdf1939fa}")
+// // true, the published check value
+// ```
+pub @tier(app)
+fn crc64_xz() -> Crc
+    Crc { table: reflected_table(0xc96c5795d7870f42), initial: 0 - 1,
+          xor_out: 0 - 1, width: 64, reflected: true }
 
 // Answer the state a CRC-32C message starts from, 0xffffffff.
 //
-// This and the two functions after it are CRC-32C for a program with
-// no heap allocator, such as a microcontroller's firmware.  They hold
-// no table in memory and take one byte at a time, so the bytes can come
-// from flash, from a peripheral or from a fixed-size buffer.  They
-// answer what `crc32c().checksum` answers over the same bytes.
+// This and the two functions after it are CRC-32C for a program with no heap
+// allocator, such as a microcontroller's firmware.  They are the functions of
+// the same names in `crcbits`; a program that calls them from there links
+// none of this module's `Crc` type.
 //
 // ```novo
 // // The published check value: the bytes of "123456789" are 49 to 57.
@@ -249,15 +367,11 @@ fn crc32c_nibble(i: Int) -> Int
 // ```
 pub @tier(embedded)
 fn crc32c_start() -> Int
-    0xffffffff
+    crcbits.crc32c_start()
 
-// Fold one byte, the low eight bits of `byte`, into a CRC-32C state,
-// and answer the new state.
-//
-// It reads the 16-entry table twice per byte, four bits at a time,
-// where the bitwise definition takes eight steps.  Every value stays
-// within 32 bits.  The answer is not a check value until `crc32c_finish`
-// applies the final xor.
+// Fold one byte, the low eight bits of `byte`, into a CRC-32C state, and
+// answer the new state.  The answer is not a check value until
+// `crc32c_finish` applies the final xor.
 //
 // ```novo
 // // One byte, 0x31 or "1", folded into a fresh state.
@@ -266,12 +380,10 @@ fn crc32c_start() -> Int
 // ```
 pub @tier(embedded)
 fn crc32c_step(state: Int, byte: Int) -> Int
-    let c = state ^ (byte & 0xff)
-    let d = (c >>> 4) ^ crc32c_nibble(c & 0xf)
-    (d >>> 4) ^ crc32c_nibble(d & 0xf)
+    crcbits.crc32c_step(state, byte)
 
-// Answer the CRC-32C check value a running state has reached.  It
-// applies the final xor, 0xffffffff, once.
+// Answer the CRC-32C check value a running state has reached.  It applies the
+// final xor, 0xffffffff, once.
 //
 // ```novo
 // // No bytes at all: the initial state and the final xor cancel.
@@ -279,7 +391,7 @@ fn crc32c_step(state: Int, byte: Int) -> Int
 // ```
 pub @tier(embedded)
 fn crc32c_finish(state: Int) -> Int
-    (state ^ 0xffffffff) & 0xffffffff
+    crcbits.crc32c_finish(state)
 
 impl Crc
     // Answer the state a fresh message starts from.

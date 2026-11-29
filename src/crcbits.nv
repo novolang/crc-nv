@@ -1,0 +1,381 @@
+// crcbits.nv — the CRCs of a device with no heap allocator, as functions over
+// an `Int` state.
+//
+// A program on a microcontroller holds the state in an `Int` and folds one
+// byte at a time, from flash, from a peripheral or from a fixed-size buffer.
+// Each algorithm has three functions: `<name>_start` answers the state a
+// message begins from, `<name>_step` folds one byte, the low eight bits of
+// its argument, into a state, and `<name>_finish` answers the check value a
+// state has reached by applying the final xor.  A state is not a check value
+// until `_finish` has run.
+//
+// CRC-32C holds a 16-entry table written as code and folds four bits at a
+// time.  The 16-bit and 8-bit algorithms hold no table and fold a byte in
+// eight steps.  The module has no `Crc` value and no list, so a program that
+// calls it links none of the host half of this package: the `crc` module's
+// type adds its type table to an image.  Every function answers what the
+// constructor of the same name in `crc` answers over the same bytes.
+
+// The CRC-32C register after four zero bits are shifted through a
+// register that holds `i` in its low four bits.  These are the 16
+// entries of the table that the four-bits-at-a-time form reads.  They
+// are a `match` rather than a list, so a device keeps them in its code
+// and builds nothing at start-up.
+@tier(embedded)
+fn crc32c_nibble(i: Int) -> Int
+    match i
+        0  => 0x00000000
+        1  => 0x105ec76f
+        2  => 0x20bd8ede
+        3  => 0x30e349b1
+        4  => 0x417b1dbc
+        5  => 0x5125dad3
+        6  => 0x61c69362
+        7  => 0x7198540d
+        8  => 0x82f63b78
+        9  => 0x92a8fc17
+        10 => 0xa24bb5a6
+        11 => 0xb21572c9
+        12 => 0xc38d26c4
+        13 => 0xd3d3e1ab
+        14 => 0xe330a81a
+        _  => 0xf36e6f75
+
+// Answer the state a CRC-32C message starts from, 0xffffffff.
+//
+// This and the two functions after it are CRC-32C for a program with
+// no heap allocator, such as a microcontroller's firmware.  They hold
+// no table in memory and take one byte at a time, so the bytes can come
+// from flash, from a peripheral or from a fixed-size buffer.  They
+// answer what `crc32c().checksum` answers over the same bytes.
+//
+// ```novo
+// // The published check value: the bytes of "123456789" are 49 to 57.
+// var state = crcbits.crc32c_start()
+// for i in 0 .. 9
+//     state = crcbits.crc32c_step(state, 49 + i)
+// println("${crcbits.crc32c_finish(state)}")   // 3808858755, or 0xe3069283
+// ```
+pub @tier(embedded)
+fn crc32c_start() -> Int
+    0xffffffff
+
+// Fold one byte, the low eight bits of `byte`, into a CRC-32C state,
+// and answer the new state.
+//
+// It reads the 16-entry table twice per byte, four bits at a time,
+// where the bitwise definition takes eight steps.  Every value stays
+// within 32 bits.  The answer is not a check value until `crc32c_finish`
+// applies the final xor.
+//
+// ```novo
+// // One byte, 0x31 or "1", folded into a fresh state.
+// println("${crcbits.crc32c_finish(crcbits.crc32c_step(crcbits.crc32c_start(), 0x31))}")
+// // 2432014819, or 0x90f599e3
+// ```
+pub @tier(embedded)
+fn crc32c_step(state: Int, byte: Int) -> Int
+    let c = state ^ (byte & 0xff)
+    let d = (c >>> 4) ^ crc32c_nibble(c & 0xf)
+    (d >>> 4) ^ crc32c_nibble(d & 0xf)
+
+// Answer the CRC-32C check value a running state has reached.  It
+// applies the final xor, 0xffffffff, once.
+//
+// ```novo
+// // No bytes at all: the initial state and the final xor cancel.
+// println("${crcbits.crc32c_finish(crcbits.crc32c_start())}")   // 0
+// ```
+pub @tier(embedded)
+fn crc32c_finish(state: Int) -> Int
+    (state ^ 0xffffffff) & 0xffffffff
+
+// One byte folded into a reflected state of up to 32 bits, a bit at a
+// time.  `poly_reversed` is the polynomial with its bits in reverse
+// order, the form a reflected algorithm shifts right.  A device keeps
+// this loop instead of a table, which costs 256 entries of flash.
+@tier(embedded)
+@no_alloc
+fn fold_reflected(state: Int, byte: Int, poly_reversed: Int) -> Int
+    var c = state ^ (byte & 0xff)
+    for _bit in 0..8
+        if (c & 1) == 1
+            c = (c >>> 1) ^ poly_reversed
+        else
+            c = c >>> 1
+    c
+
+// One byte folded into a 16-bit state that is not reflected, a bit at a
+// time, the byte entering at the top.
+@tier(embedded)
+@no_alloc
+fn fold_msb16(state: Int, byte: Int, poly: Int) -> Int
+    var c = (state ^ ((byte & 0xff) << 8)) & 0xffff
+    for _bit in 0..8
+        if (c & 0x8000) != 0
+            c = ((c << 1) ^ poly) & 0xffff
+        else
+            c = (c << 1) & 0xffff
+    c
+
+// One byte folded into an 8-bit state that is not reflected, a bit at a
+// time.
+@tier(embedded)
+@no_alloc
+fn fold_msb8(state: Int, byte: Int, poly: Int) -> Int
+    var c = (state ^ byte) & 0xff
+    for _bit in 0..8
+        if (c & 0x80) != 0
+            c = ((c << 1) ^ poly) & 0xff
+        else
+            c = (c << 1) & 0xff
+    c
+
+// Answer the state a CRC-16/XMODEM message starts from, 0.
+//
+// This and the two functions after it are CRC-16/XMODEM for a program
+// with no heap allocator.  They hold no table and take one byte at a
+// time.  They answer what `crc16_xmodem().checksum` answers over the
+// same bytes.
+//
+// ```novo
+// // The published check value: the bytes of "123456789" are 49 to 57.
+// var state = crcbits.crc16_xmodem_start()
+// for i in 0 .. 9
+//     state = crcbits.crc16_xmodem_step(state, 49 + i)
+// println("${crcbits.crc16_xmodem_finish(state)}")   // 12739, or 0x31c3
+// ```
+pub @tier(embedded)
+@no_alloc
+fn crc16_xmodem_start() -> Int
+    0
+
+// Fold one byte, the low eight bits of `byte`, into a CRC-16/XMODEM
+// state, and answer the new state.  Every value stays within 16 bits.
+//
+// ```novo
+// println("${crcbits.crc16_xmodem_finish(crcbits.crc16_xmodem_step(crcbits.crc16_xmodem_start(), 0x31))}")
+// // 9842, or 0x2672
+// ```
+pub @tier(embedded)
+@no_alloc
+fn crc16_xmodem_step(state: Int, byte: Int) -> Int
+    fold_msb16(state, byte, 0x1021)
+
+// Answer the CRC-16/XMODEM check value a running state has reached.
+// The final xor is 0, so this is the state itself.
+//
+// ```novo
+// println("${crcbits.crc16_xmodem_finish(crcbits.crc16_xmodem_start())}")   // 0
+// ```
+pub @tier(embedded)
+@no_alloc
+fn crc16_xmodem_finish(state: Int) -> Int
+    state & 0xffff
+
+// Answer the state a CRC-16/ARC message starts from, 0.
+//
+// This and the two functions after it are CRC-16/ARC for a program with
+// no heap allocator.  They hold no table and take one byte at a time.
+// They answer what `crc16_arc().checksum` answers over the same bytes.
+//
+// ```novo
+// // The published check value: the bytes of "123456789" are 49 to 57.
+// var state = crcbits.crc16_arc_start()
+// for i in 0 .. 9
+//     state = crcbits.crc16_arc_step(state, 49 + i)
+// println("${crcbits.crc16_arc_finish(state)}")   // 47933, or 0xbb3d
+// ```
+pub @tier(embedded)
+@no_alloc
+fn crc16_arc_start() -> Int
+    0
+
+// Fold one byte, the low eight bits of `byte`, into a CRC-16/ARC state,
+// and answer the new state.  Every value stays within 16 bits.
+//
+// ```novo
+// println("${crcbits.crc16_arc_finish(crcbits.crc16_arc_step(crcbits.crc16_arc_start(), 0x31))}")
+// // 54465, or 0xd4c1
+// ```
+pub @tier(embedded)
+@no_alloc
+fn crc16_arc_step(state: Int, byte: Int) -> Int
+    fold_reflected(state, byte, 0xa001)
+
+// Answer the CRC-16/ARC check value a running state has reached.  The
+// final xor is 0, so this is the state itself.
+//
+// ```novo
+// println("${crcbits.crc16_arc_finish(crcbits.crc16_arc_start())}")   // 0
+// ```
+pub @tier(embedded)
+@no_alloc
+fn crc16_arc_finish(state: Int) -> Int
+    state & 0xffff
+
+// Answer the state a CRC-16/X-25 message starts from, 0xffff.
+//
+// This and the two functions after it are CRC-16/X-25, the frame check
+// of PPP and HDLC, for a program with no heap allocator.  They hold no
+// table and take one byte at a time.  They answer what
+// `crc16_x25().checksum` answers over the same bytes.
+//
+// ```novo
+// // The published check value: the bytes of "123456789" are 49 to 57.
+// var state = crcbits.crc16_x25_start()
+// for i in 0 .. 9
+//     state = crcbits.crc16_x25_step(state, 49 + i)
+// println("${crcbits.crc16_x25_finish(state)}")   // 36974, or 0x906e
+// ```
+pub @tier(embedded)
+@no_alloc
+fn crc16_x25_start() -> Int
+    0xffff
+
+// Fold one byte, the low eight bits of `byte`, into a CRC-16/X-25
+// state, and answer the new state.  Every value stays within 16 bits.
+//
+// ```novo
+// println("${crcbits.crc16_x25_finish(crcbits.crc16_x25_step(crcbits.crc16_x25_start(), 0x31))}")
+// // 53362, or 0xd072
+// ```
+pub @tier(embedded)
+@no_alloc
+fn crc16_x25_step(state: Int, byte: Int) -> Int
+    fold_reflected(state, byte, 0x8408)
+
+// Answer the CRC-16/X-25 check value a running state has reached.  It
+// applies the final xor, 0xffff, once.
+//
+// ```novo
+// println("${crcbits.crc16_x25_finish(crcbits.crc16_x25_start())}")   // 0
+// ```
+pub @tier(embedded)
+@no_alloc
+fn crc16_x25_finish(state: Int) -> Int
+    (state ^ 0xffff) & 0xffff
+
+// Answer the state a CRC-16/MCRF4XX message starts from, 0xffff.
+//
+// This and the two functions after it are CRC-16/MCRF4XX for a program
+// with no heap allocator.  They hold no table and take one byte at a
+// time.  They answer what `crc16_mcrf4xx().checksum` answers over the
+// same bytes.
+//
+// ```novo
+// // The published check value: the bytes of "123456789" are 49 to 57.
+// var state = crcbits.crc16_mcrf4xx_start()
+// for i in 0 .. 9
+//     state = crcbits.crc16_mcrf4xx_step(state, 49 + i)
+// println("${crcbits.crc16_mcrf4xx_finish(state)}")   // 28561, or 0x6f91
+// ```
+pub @tier(embedded)
+@no_alloc
+fn crc16_mcrf4xx_start() -> Int
+    0xffff
+
+// Fold one byte, the low eight bits of `byte`, into a CRC-16/MCRF4XX
+// state, and answer the new state.  Every value stays within 16 bits.
+//
+// ```novo
+// println("${crcbits.crc16_mcrf4xx_finish(crcbits.crc16_mcrf4xx_step(crcbits.crc16_mcrf4xx_start(), 0x31))}")
+// // 12173, or 0x2f8d
+// ```
+pub @tier(embedded)
+@no_alloc
+fn crc16_mcrf4xx_step(state: Int, byte: Int) -> Int
+    fold_reflected(state, byte, 0x8408)
+
+// Answer the CRC-16/MCRF4XX check value a running state has reached.
+// The final xor is 0, so this is the state itself.
+//
+// ```novo
+// println("${crcbits.crc16_mcrf4xx_finish(crcbits.crc16_mcrf4xx_start())}")   // 65535
+// ```
+pub @tier(embedded)
+@no_alloc
+fn crc16_mcrf4xx_finish(state: Int) -> Int
+    state & 0xffff
+
+// Answer the state a CRC-8/NRSC-5 message starts from, 0xff.
+//
+// This and the two functions after it are CRC-8/NRSC-5 for a program
+// with no heap allocator, the check byte of the Sensirion sensors.  They
+// hold no table and take one byte at a time.  They answer what
+// `crc8_nrsc5().checksum` answers over the same bytes.
+//
+// ```novo
+// // The datasheets' worked example: the two bytes 0xbe 0xef.
+// var state = crcbits.crc8_nrsc5_start()
+// state = crcbits.crc8_nrsc5_step(state, 0xbe)
+// state = crcbits.crc8_nrsc5_step(state, 0xef)
+// println("${crcbits.crc8_nrsc5_finish(state)}")   // 146, or 0x92
+// ```
+pub @tier(embedded)
+@no_alloc
+fn crc8_nrsc5_start() -> Int
+    0xff
+
+// Fold one byte, the low eight bits of `byte`, into a CRC-8/NRSC-5
+// state, and answer the new state.  Every value stays within 8 bits.
+//
+// ```novo
+// println("${crcbits.crc8_nrsc5_step(crcbits.crc8_nrsc5_start(), 0)}")   // 172, or 0xac
+// ```
+pub @tier(embedded)
+@no_alloc
+fn crc8_nrsc5_step(state: Int, byte: Int) -> Int
+    fold_msb8(state, byte, 0x31)
+
+// Answer the CRC-8/NRSC-5 check value a running state has reached.  The
+// final xor is 0, so this is the state itself.
+//
+// ```novo
+// println("${crcbits.crc8_nrsc5_finish(crcbits.crc8_nrsc5_start())}")   // 255
+// ```
+pub @tier(embedded)
+@no_alloc
+fn crc8_nrsc5_finish(state: Int) -> Int
+    state & 0xff
+
+// Answer the state a CRC-32 message starts from, 0xffffffff.
+//
+// This and the two functions after it are CRC-32, the algorithm of zlib,
+// gzip, PNG, ZIP, Ethernet and PPP, for a program with no heap allocator.
+// They hold no table and take one byte at a time.
+//
+// ```novo
+// // The published check value: the bytes of "123456789" are 49 to 57.
+// var state = crcbits.crc32_start()
+// for i in 0 .. 9
+//     state = crcbits.crc32_step(state, 49 + i)
+// println("${crcbits.crc32_finish(state)}")   // 3421780262, or 0xcbf43926
+// ```
+pub @tier(embedded)
+@no_alloc
+fn crc32_start() -> Int
+    0xffffffff
+
+// Fold one byte, the low eight bits of `byte`, into a CRC-32 state, and
+// answer the new state.  Every value stays within 32 bits.
+//
+// ```novo
+// println("${crcbits.crc32_finish(crcbits.crc32_step(crcbits.crc32_start(), 0x31))}")
+// // 2212294583, or 0x83dcefb7
+// ```
+pub @tier(embedded)
+@no_alloc
+fn crc32_step(state: Int, byte: Int) -> Int
+    fold_reflected(state, byte, 0xedb88320)
+
+// Answer the CRC-32 check value a running state has reached.  It applies
+// the final xor, 0xffffffff, once.
+//
+// ```novo
+// println("${crcbits.crc32_finish(crcbits.crc32_start())}")   // 0
+// ```
+pub @tier(embedded)
+@no_alloc
+fn crc32_finish(state: Int) -> Int
+    (state ^ 0xffffffff) & 0xffffffff

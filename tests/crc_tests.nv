@@ -1,5 +1,5 @@
-// crc_tests.nv — the tests of the four algorithms, over the check
-// values a CRC catalogue publishes.
+// crc_tests.nv — the tests of the algorithms, over the check values a
+// CRC catalogue publishes.
 //
 // Run it from the package directory.
 //
@@ -16,6 +16,7 @@ use std.bytes
 use std.list
 use std.test
 use crc
+use crcbits
 
 // The nine bytes every CRC catalogue quotes its check value over.
 fn check_input() -> Bytes
@@ -119,21 +120,166 @@ fn test_the_device_crc32c_matches_the_table_form() [io]
     // answer what the `Crc` value answers.
     let algo = crc.crc32c()
     var values: [Int] = []
-    var all = crc.crc32c_start()
+    var all = crcbits.crc32c_start()
     for b in 0..256
         values = list.push(values, b)
-        let one = crc.crc32c_finish(crc.crc32c_step(crc.crc32c_start(), b))
+        let one = crcbits.crc32c_finish(crcbits.crc32c_step(crcbits.crc32c_start(), b))
         test.assert_eq(one, algo.checksum(bytes.u8(b)))
-        all = crc.crc32c_step(all, b)
-    test.assert_eq(crc.crc32c_finish(all), algo.checksum(bytes.from_byte_list(values)))
+        all = crcbits.crc32c_step(all, b)
+    test.assert_eq(crcbits.crc32c_finish(all), algo.checksum(bytes.from_byte_list(values)))
 
 @test
 fn test_the_device_crc32c_check_value() [io]
     // The published check value over "123456789", and 0 over no bytes.
     let msg = check_input()
-    var state = crc.crc32c_start()
+    var state = crcbits.crc32c_start()
     for i in 0..bytes.len(msg)
-        state = crc.crc32c_step(state, bytes.byte_at(msg, i) ?? 0)
-    test.assert_eq(crc.crc32c_finish(state), 0xe3069283)
-    test.assert_eq(crc.crc32c_finish(crc.crc32c_start()), 0)
-    test.assert_eq(crc.crc32c_start(), 0xffffffff)
+        state = crcbits.crc32c_step(state, bytes.byte_at(msg, i) ?? 0)
+    test.assert_eq(crcbits.crc32c_finish(state), 0xe3069283)
+    test.assert_eq(crcbits.crc32c_finish(crcbits.crc32c_start()), 0)
+    test.assert_eq(crcbits.crc32c_start(), 0xffffffff)
+
+@test
+fn test_the_published_check_values_of_the_other_sets() [io]
+    test.assert_eq(crc.crc16_xmodem().checksum(check_input()), 0x31c3)
+    test.assert_eq(crc.crc16_arc().checksum(check_input()), 0xbb3d)
+    test.assert_eq(crc.crc16_x25().checksum(check_input()), 0x906e)
+    test.assert_eq(crc.crc16_mcrf4xx().checksum(check_input()), 0x6f91)
+    test.assert_eq(crc.crc8_nrsc5().checksum(check_input()), 0xf7)
+    test.assert_eq(crc.crc32_bzip2().checksum(check_input()), 0xfc891918)
+    test.assert_eq(crc.crc64_xz().checksum(check_input()), 0x995dc9bbdf1939fa)
+
+@test
+fn test_the_empty_message_of_the_other_sets() [io]
+    // The initial state through the final xor.
+    let empty = bytes.zeros(0)
+    test.assert_eq(crc.crc16_xmodem().checksum(empty), 0)
+    test.assert_eq(crc.crc16_arc().checksum(empty), 0)
+    test.assert_eq(crc.crc16_x25().checksum(empty), 0)
+    test.assert_eq(crc.crc16_mcrf4xx().checksum(empty), 0xffff)
+    test.assert_eq(crc.crc8_nrsc5().checksum(empty), 0xff)
+    test.assert_eq(crc.crc32_bzip2().checksum(empty), 0)
+    test.assert_eq(crc.crc64_xz().checksum(empty), 0)
+
+@test
+fn test_the_sensor_example_of_the_datasheets() [io]
+    // The two bytes 0xbe 0xef have the check byte 0x92 in the datasheets
+    // of the sensors that send a CRC-8 after every word.
+    let word = bytes.from_byte_list([0xbe, 0xef])
+    test.assert_eq(crc.crc8_nrsc5().checksum(word), 0x92)
+
+@test
+fn test_the_bzip2_and_the_zlib_crc_disagree() [io]
+    // The same polynomial with the bits in the other order answers a
+    // different number.  A table of the wrong order would pass the width
+    // test and fail this one.
+    test.assert_ne(crc.crc32_bzip2().checksum(check_input()), crc.crc32().checksum(check_input()))
+
+@test
+fn test_the_64_bit_state_streams_in_chunks() [io]
+    // The state of CRC-64/XZ uses all 64 bits, so its top bit is the sign
+    // of the `Int`.  A message in two pieces answers the whole message's
+    // number.
+    let algo = crc.crc64_xz()
+    let whole = check_input()
+    var state = algo.start()
+    state = algo.update(state, bytes.slice(whole, 0, 5))
+    state = algo.update(state, bytes.slice(whole, 5, 9))
+    test.assert_eq(algo.finish(state), 0x995dc9bbdf1939fa)
+
+@test
+fn test_every_other_result_stays_inside_its_width() [io]
+    let payload = bytes.from_str("a longer message, so the state wraps around several times")
+    test.assert_true(crc.crc16_xmodem().checksum(payload) <= 0xffff, "xmodem left 16 bits")
+    test.assert_true(crc.crc16_arc().checksum(payload) <= 0xffff, "arc left 16 bits")
+    test.assert_true(crc.crc16_x25().checksum(payload) <= 0xffff, "x25 left 16 bits")
+    test.assert_true(crc.crc16_mcrf4xx().checksum(payload) <= 0xffff, "mcrf4xx left 16 bits")
+    test.assert_true(crc.crc8_nrsc5().checksum(payload) <= 0xff, "nrsc5 left 8 bits")
+    test.assert_true(crc.crc32_bzip2().checksum(payload) <= 0xffffffff, "bzip2 left 32 bits")
+
+// The bytes 0 to 255.
+fn every_byte() -> [Int]
+    list.range(0, 256)
+
+@test
+fn test_the_device_forms_match_the_table_forms_over_every_byte() [io]
+    // `*_start`, `*_step` and `*_finish` hold no table.  Over every byte
+    // value, alone and in one message, they answer what the `Crc` value
+    // answers.
+    let values = every_byte()
+    let message = bytes.from_byte_list(values)
+    let xmodem = crc.crc16_xmodem()
+    let arc = crc.crc16_arc()
+    let x25 = crc.crc16_x25()
+    let mcrf = crc.crc16_mcrf4xx()
+    let n5 = crc.crc8_nrsc5()
+    var sx = crcbits.crc16_xmodem_start()
+    var sa = crcbits.crc16_arc_start()
+    var s2 = crcbits.crc16_x25_start()
+    var sm = crcbits.crc16_mcrf4xx_start()
+    var s8 = crcbits.crc8_nrsc5_start()
+    for b in values
+        let one = bytes.u8(b)
+        test.assert_eq(crcbits.crc16_xmodem_finish(crcbits.crc16_xmodem_step(crcbits.crc16_xmodem_start(), b)),
+            xmodem.checksum(one))
+        test.assert_eq(crcbits.crc16_arc_finish(crcbits.crc16_arc_step(crcbits.crc16_arc_start(), b)),
+            arc.checksum(one))
+        test.assert_eq(crcbits.crc16_x25_finish(crcbits.crc16_x25_step(crcbits.crc16_x25_start(), b)),
+            x25.checksum(one))
+        test.assert_eq(crcbits.crc16_mcrf4xx_finish(crcbits.crc16_mcrf4xx_step(crcbits.crc16_mcrf4xx_start(), b)),
+            mcrf.checksum(one))
+        test.assert_eq(crcbits.crc8_nrsc5_finish(crcbits.crc8_nrsc5_step(crcbits.crc8_nrsc5_start(), b)),
+            n5.checksum(one))
+        sx = crcbits.crc16_xmodem_step(sx, b)
+        sa = crcbits.crc16_arc_step(sa, b)
+        s2 = crcbits.crc16_x25_step(s2, b)
+        sm = crcbits.crc16_mcrf4xx_step(sm, b)
+        s8 = crcbits.crc8_nrsc5_step(s8, b)
+    test.assert_eq(crcbits.crc16_xmodem_finish(sx), xmodem.checksum(message))
+    test.assert_eq(crcbits.crc16_arc_finish(sa), arc.checksum(message))
+    test.assert_eq(crcbits.crc16_x25_finish(s2), x25.checksum(message))
+    test.assert_eq(crcbits.crc16_mcrf4xx_finish(sm), mcrf.checksum(message))
+    test.assert_eq(crcbits.crc8_nrsc5_finish(s8), n5.checksum(message))
+
+@test
+fn test_the_device_forms_fold_the_low_eight_bits_of_a_byte() [io]
+    test.assert_eq(crcbits.crc16_xmodem_step(0, 0x131), crcbits.crc16_xmodem_step(0, 0x31))
+    test.assert_eq(crcbits.crc16_arc_step(0, 0x131), crcbits.crc16_arc_step(0, 0x31))
+    test.assert_eq(crcbits.crc16_x25_step(0xffff, 0x131), crcbits.crc16_x25_step(0xffff, 0x31))
+    test.assert_eq(crcbits.crc16_mcrf4xx_step(0xffff, 0x131), crcbits.crc16_mcrf4xx_step(0xffff, 0x31))
+    test.assert_eq(crcbits.crc8_nrsc5_step(0xff, 0x131), crcbits.crc8_nrsc5_step(0xff, 0x31))
+
+@test
+fn test_the_device_forms_start_and_finish() [io]
+    test.assert_eq(crcbits.crc16_xmodem_start(), 0)
+    test.assert_eq(crcbits.crc16_arc_start(), 0)
+    test.assert_eq(crcbits.crc16_x25_start(), 0xffff)
+    test.assert_eq(crcbits.crc16_mcrf4xx_start(), 0xffff)
+    test.assert_eq(crcbits.crc8_nrsc5_start(), 0xff)
+    // `finish` keeps the width and applies the final xor once.
+    test.assert_eq(crcbits.crc16_x25_finish(0x10000 + 0x1234), 0x1234 ^ 0xffff)
+    test.assert_eq(crcbits.crc16_xmodem_finish(0x11234), 0x1234)
+    test.assert_eq(crcbits.crc16_arc_finish(0x11234), 0x1234)
+    test.assert_eq(crcbits.crc16_mcrf4xx_finish(0x11234), 0x1234)
+    test.assert_eq(crcbits.crc8_nrsc5_finish(0x1ab), 0xab)
+
+@test
+fn test_the_crc32c_functions_of_crc_are_those_of_crcbits() [io]
+    // `crc` keeps the three CRC-32C names it published; each answers what
+    // the function of the same name in `crcbits` answers.
+    test.assert_eq(crc.crc32c_start(), crcbits.crc32c_start())
+    test.assert_eq(crc.crc32c_step(crc.crc32c_start(), 0x31), crcbits.crc32c_step(crcbits.crc32c_start(), 0x31))
+    test.assert_eq(crc.crc32c_finish(0x12345678), crcbits.crc32c_finish(0x12345678))
+
+@test
+fn test_the_device_crc32_matches_the_table_form_over_every_byte() [io]
+    let values = every_byte()
+    let algo = crc.crc32()
+    var all = crcbits.crc32_start()
+    for b in values
+        let one = crcbits.crc32_finish(crcbits.crc32_step(crcbits.crc32_start(), b))
+        test.assert_eq(one, algo.checksum(bytes.u8(b)))
+        all = crcbits.crc32_step(all, b)
+    test.assert_eq(crcbits.crc32_finish(all), algo.checksum(bytes.from_byte_list(values)))
+    test.assert_eq(crcbits.crc32_finish(crcbits.crc32_start()), 0)
+    test.assert_eq(crcbits.crc32_step(0, 0x131), crcbits.crc32_step(0, 0x31))

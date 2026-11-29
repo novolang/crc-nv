@@ -1,14 +1,18 @@
 [package]
 name        = "crc-nv"
-version     = "0.1.6"
-description = "Cyclic redundancy checks, table driven: CRC-16/CCITT-FALSE, CRC-16/MODBUS, CRC-32 and CRC-32C, with CRC-32C also in a form that needs no heap.  Each algorithm is fully specified and asserted against its published check value, and the running state is an Int, so a message can arrive in pieces."
+version     = "0.1.7"
+description = "Cyclic redundancy checks, table driven: CRC-16/CCITT-FALSE, CRC-16/MODBUS, CRC-16/XMODEM, CRC-16/ARC, CRC-16/X-25, CRC-16/MCRF4XX, CRC-8/NRSC-5, CRC-32, CRC-32/BZIP2, CRC-32C and CRC-64/XZ, with seven of them also in a form that needs no heap.  Each algorithm is fully specified and asserted against its published check value, and the running state is an Int, so a message can arrive in pieces."
 license     = "Apache-2.0"
 stability   = "experimental"
 category    = "encoding"
 layer       = "core"
+# The entry point prints one line and is for a workstation.  Every other
+# module checks at the embedded tier.
+host_modules = ["main"]
 tags        = ["crc", "crc32", "crc16", "checksum", "modbus"]
 repository  = "https://github.com/novolang/crc-nv"
 maintainers = ["novo-lang"]
+novo        = ">= 0.20.0"
 main        = "src/main.nv"
 
 # The README is the package's one page.  Its own first heading is the

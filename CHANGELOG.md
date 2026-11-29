@@ -4,6 +4,28 @@ Newest first.  Below `1.0.0` a breaking change bumps the **minor**
 number and a compatible one the **patch**; see [Version numbers in the
 Orbit package registry](https://novo-lang.org/docs/registry/semver.html).
 
+## 0.1.7 — 2026-11-29
+
+Seven parameter sets that satellite packages carried a private routine
+for.  No signature changed.
+
+- **Seven constructors**: `crc16_xmodem`, `crc16_arc`, `crc16_x25`,
+  `crc16_mcrf4xx`, `crc8_nrsc5`, `crc32_bzip2` and `crc64_xz`, each
+  asserted against its catalogue check value.
+- **A module `crcbits`** with the heap-free forms `_start`, `_step` and
+  `_finish` of `crc32`, `crc16_xmodem`, `crc16_arc`, `crc16_x25`, `crc16_mcrf4xx` and
+  `crc8_nrsc5`, which fold a byte in eight steps and hold no table, and of
+  CRC-32C, which moves there from `crc`.  `crc` keeps `crc32c_start`,
+  `crc32c_step` and `crc32c_finish` as one-line functions of the same names.
+  A program that calls `crcbits` links none of the `Crc` type: the same call
+  through `crc` adds the type's tables to an image.  The embedded probe
+  checks every function on the emulated board.
+- **The entry point is a host module.**  The manifest names `main` in
+  `host_modules`, so the package checks at the embedded tier from its root.
+- **The manifest declares `novo = ">= 0.20.0"`**, the oldest toolchain the
+  suite passes on.  A manifest with no floor takes the publishing
+  toolchain's version.
+
 ## 0.1.6 — 2026-10-08
 
 - **CRC-32C for a microcontroller.**  `crc32c_start`, `crc32c_step` and

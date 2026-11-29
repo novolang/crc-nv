@@ -5,9 +5,10 @@ read as one long binary polynomial, is divided by a fixed generator
 polynomial. It costs one table lookup and one exclusive-or per byte,
 and it detects every burst of errors shorter than its own width. That
 is why a lossy link carries one: a UART, a radio, a disk sector. This
-package brings four named CRC algorithms to novo-lang, taken from the
+package brings eleven named CRC algorithms to novo-lang, taken from the
 [catalogue of parametrised CRC
-algorithms](https://reveng.sourceforge.io/crc-catalogue/all.htm).
+algorithms](https://reveng.sourceforge.io/crc-catalogue/all.htm). Seven of
+them also run on a microcontroller with no heap allocator.
 
 ## What a cyclic redundancy check is
 
@@ -24,9 +25,8 @@ shifts its state right. A non-reflected one feeds the most significant
 bit first and shifts left. The **final xor** is the value
 exclusive-ored into the remainder once the last byte is in.
 
-The **width** is how many bits the result has. It is 16 bits for the
-two 16-bit algorithms here and 32 bits for the other two. The width is
-also what bounds the check. A burst of errors shorter than the width is
+The **width** is how many bits the result has. It is 8, 16, 32 or 64
+bits here. The width is also what bounds the check. A burst of errors shorter than the width is
 always detected.
 
 A catalogue entry also publishes a **check value**. That is the
@@ -63,7 +63,8 @@ Build and test with `novo pkg build` and `novo test tests/crc_tests.nv`.
 
 | Module | Contents |
 | --- | --- |
-| `crc` | The `Crc` value, the four constructors that build one, and the calls a caller makes on it: `start`, `step`, `update`, `update_range`, `finish`, `checksum` and `verify`.  CRC-32C for a program with no heap allocator: `crc32c_start`, `crc32c_step` and `crc32c_finish`. |
+| `crc` | The `Crc` value, the eleven constructors that build one, and the calls a caller makes on it: `start`, `step`, `update`, `update_range`, `finish`, `checksum` and `verify`.  The three CRC-32C functions for a program with no heap allocator, `crc32c_start`, `crc32c_step` and `crc32c_finish`. |
+| `crcbits` | The algorithms for a program with no heap allocator, each as `_start`, `_step` and `_finish` over an `Int` state, with no `Crc` value: CRC-32, CRC-32C, CRC-16/XMODEM, CRC-16/ARC, CRC-16/X-25, CRC-16/MCRF4XX and CRC-8/NRSC-5. |
 
 The API reference is on
 [the package's page](https://novo-lang.org/packages/crc-nv). `novo doc`
@@ -74,7 +75,7 @@ published check value, and an example beside it computes that value.
 
 ## How to choose an entry point
 
-The four algorithms, and the formats that name them:
+The algorithms, and the formats that name them:
 
 | Constructor | Where the algorithm is used |
 | --- | --- |
@@ -82,6 +83,13 @@ The four algorithms, and the formats that name them:
 | `crc32c` | iSCSI, SCTP, ext4 and Btrfs. It uses the Castagnoli polynomial, which RFC 3309 specifies for SCTP. |
 | `crc16_modbus` | The frame check of Modbus RTU, in the Modbus over Serial Line specification. |
 | `crc16_ccitt_false` | The 16-bit variant widely called "CRC-16-CCITT". It is not the algorithm CCITT specified. The catalogue's name for it is kept here, because it is the name a reader arrives holding. |
+| `crc16_xmodem` | The XMODEM file transfer, the Redis Cluster key slot and the MCUmgr serial transport. It is `crc16_ccitt_false` started from 0. |
+| `crc16_arc` | LHA, ARC and the Micro-XRCE-DDS serial transport. It is `crc16_modbus` started from 0. |
+| `crc16_x25` | The frame check sequence of HDLC, X.25 and PPP (RFC 1662). The catalogue also files it as CRC-16/IBM-SDLC. |
+| `crc16_mcrf4xx` | The E2E-CRC of the Bluetooth Reconnection Configuration Service. It is `crc16_x25` without the final xor. |
+| `crc8_nrsc5` | The check byte the Sensirion humidity sensors send after every two data bytes, and several other I2C parts. |
+| `crc32_bzip2` | The bzip2 container. It has the polynomial of `crc32` and the opposite bit order. |
+| `crc64_xz` | The xz container. A result with the top bit set reads as a negative `Int`. |
 
 The calls, and who uses which:
 
@@ -103,11 +111,15 @@ needs no slice cut for them.
 it reads no buffer at all. This is the call a receiver makes when the
 bytes come off a UART as they arrive.
 
-**`crc32c_start`, `crc32c_step` and `crc32c_finish` need no heap.**
-They are CRC-32C as three functions over an `Int` state, with the
-table in the code rather than in memory. A microcontroller's firmware
-uses them, one byte at a time, from flash or from a fixed-size buffer.
-They answer what `crc32c().checksum` answers over the same bytes.
+**The `_start`, `_step` and `_finish` functions of `crcbits` need no heap.**
+`crc32c_start`, `crc32c_step` and `crc32c_finish` are CRC-32C as three
+functions over an `Int` state, with the table in the code rather than in
+memory; `crc` keeps these three under the same names. `crc32`,
+`crc16_xmodem`, `crc16_arc`, `crc16_x25`, `crc16_mcrf4xx` and `crc8_nrsc5`
+have the same three in `crcbits`, and fold a byte in eight steps with no table. A
+microcontroller's firmware uses them, one byte at a time, from flash or
+from a fixed-size buffer. Each answers what its constructor's `checksum`
+answers over the same bytes.
 
 ## The rules a user needs
 
@@ -134,38 +146,44 @@ They answer what `crc32c().checksum` answers over the same bytes.
 
 ## Running on a microcontroller
 
-`crc32c_start`, `crc32c_step` and `crc32c_finish` build for a
-microcontroller with no heap allocator. They read a 16-entry table
-written as code, four bits of a byte at a time, and allocate nothing.
-The `Crc` value holds its 256-entry table as a list, and its one-call
-forms take `Bytes`, so those parts run on a host only. Each of them is
-declared for the host, so a device program that depends on this
+The `_start`, `_step` and `_finish` functions of `crcbits`, for CRC-32,
+CRC-32C, CRC-16/XMODEM, CRC-16/ARC, CRC-16/X-25, CRC-16/MCRF4XX and CRC-8/NRSC-5,
+build for a microcontroller with no heap allocator. A program calls them
+from `crcbits`, which holds no `Crc` value, so its image carries none of the
+host half's type tables. The CRC-32C functions read a
+16-entry table written as code, four bits of a byte at a time. The others
+fold a byte in eight steps and hold no table. All of them allocate
+nothing. The `Crc` value holds its 256-entry table as a list, and its
+one-call forms take `Bytes`, so those parts run on a host only. Each of
+them is declared for the host, so a device program that depends on this
 package is built without them.
 
-`tests/embedded_probe.nv` is a device program that computes the
-CRC-32C check value with the three functions:
+`tests/embedded_probe.nv` is a device program that computes the check
+value of each of the seven algorithms with these functions:
 
 ```
 novo build --target=nrf52-qemu tests/embedded_probe.nv
 qemu-system-arm -machine mps2-an386 -nographic -semihosting -kernel embedded_probe.elf
 ```
 
-The registry lists the `crc` module at the embedded tier.
+The registry lists the `crc` and `crcbits` modules at the embedded tier.
 `src/main.nv`, the entry point the manifest names, prints a line, and
 is listed at the host tiers only.
 
 ## What is not included
 
-- **CRC-8 and CRC-64.** The four here are the algorithms a wire format
-  in this ecosystem names. `std.codec.crc8` is a CRC-8.
+- **Every catalogue entry.** The eleven here are the algorithms a wire
+  format in this ecosystem names. `std.codec.crc8` is a CRC-8 with
+  another parameter set.
 - **A custom polynomial.** A caller cannot pass one in, so every
   algorithm this package computes is one a catalogue entry specifies
   and a check value pins.
 - **Hardware acceleration.** CRC-32C has a processor instruction on
   x86-64 and on AArch64, and this package does not reach for it. The
   cost is the table on every target.
-- **The other three algorithms without a heap.** Only CRC-32C has the
-  form a microcontroller's firmware can call.
+- **The other four algorithms without a heap.** CRC-16/CCITT-FALSE,
+  CRC-16/MODBUS, CRC-32/BZIP2 and CRC-64/XZ have no
+  `_start`, `_step` and `_finish` form.
 - **A constant-time comparison.** `verify` is `checksum(src) ==
   expected` and nothing more, because a CRC is not a signature.
 - **Any input or output.** Every function here is arithmetic over bytes
@@ -187,10 +205,10 @@ is listed at the host tiers only.
 novo test tests/crc_tests.nv
 ```
 
-The suite asserts the published check value of all four algorithms, the
+The suite asserts the published check value of every algorithm, the
 result over an empty message, a streaming split and a byte-at-a-time
-walk that both agree with the one-call answer, the heap-free CRC-32C
-against the table form over every byte value, `update_range` against a
+walk that both agree with the one-call answer, the heap-free forms
+against the table forms over every byte value, `update_range` against a
 framed message, that a single flipped bit changes the answer, that
 `verify` answers both ways, that the reflected and non-reflected 16-bit
 algorithms disagree, and that no result leaves its own width.

@@ -1,30 +1,66 @@
-// embedded_probe.nv — CRC-32C on a microcontroller, as a program that
-// builds for a Cortex-M and runs on the emulated MPS2 AN386.
+// embedded_probe.nv — the heap-free CRCs on a microcontroller, as a
+// program that builds for a Cortex-M and runs on the emulated MPS2
+// AN386.
 //
 // `scripts/shard_audit.sh`'s `core-embedded` row copies this file and
 // the modules it names into a package of its own and runs
 //
 //   novo build --target=nrf52-qemu src/probe.nv
 //
-// The probe covers `crc32c_start`, `crc32c_step` and `crc32c_finish`,
-// the functions a program with no heap allocator calls.  The `Crc`
-// value and its methods hold a list and take `Bytes`, and are left out.
+// The probe covers the `_start`, `_step` and `_finish` functions of
+// CRC-32C, CRC-16/XMODEM, CRC-16/ARC, CRC-16/X-25, CRC-16/MCRF4XX and
+// CRC-8/NRSC-5, the functions a program with no heap allocator calls.
+// The `Crc` value and its methods hold a list and take `Bytes`, and are
+// left out.
 //
 // `score` counts the answers that match the published values, and
 // `main` writes PASS on the board's UART when every one does.
 
-use crc
+use crcbits
 
 // The CRC-32C of the nine bytes "123456789", 49 to 57 in ASCII, folded
 // in one at a time.
 @tier(embedded)
 fn check_value() -> Int
-    var state = crc.crc32c_start()
+    var state = crcbits.crc32c_start()
     for i in 0..9
-        state = crc.crc32c_step(state, 49 + i)
-    crc.crc32c_finish(state)
+        state = crcbits.crc32c_step(state, 49 + i)
+    crcbits.crc32c_finish(state)
 
-// How many of the probe's three answers match the published values.
+// The check value of the nine bytes "123456789" under each of the six
+// other algorithms, as a sum that is 0 when every one is the published
+// value.
+@tier(embedded)
+fn others_off() -> Int
+    var x = crcbits.crc16_xmodem_start()
+    var a = crcbits.crc16_arc_start()
+    var s = crcbits.crc16_x25_start()
+    var m = crcbits.crc16_mcrf4xx_start()
+    var e = crcbits.crc8_nrsc5_start()
+    var z = crcbits.crc32_start()
+    for i in 0..9
+        x = crcbits.crc16_xmodem_step(x, 49 + i)
+        a = crcbits.crc16_arc_step(a, 49 + i)
+        s = crcbits.crc16_x25_step(s, 49 + i)
+        m = crcbits.crc16_mcrf4xx_step(m, 49 + i)
+        e = crcbits.crc8_nrsc5_step(e, 49 + i)
+        z = crcbits.crc32_step(z, 49 + i)
+    var off = 0
+    if crcbits.crc16_xmodem_finish(x) != 0x31c3
+        off = off + 1
+    if crcbits.crc16_arc_finish(a) != 0xbb3d
+        off = off + 1
+    if crcbits.crc16_x25_finish(s) != 0x906e
+        off = off + 1
+    if crcbits.crc16_mcrf4xx_finish(m) != 0x6f91
+        off = off + 1
+    if crcbits.crc8_nrsc5_finish(e) != 0xf7
+        off = off + 1
+    if crcbits.crc32_finish(z) != 0xcbf43926
+        off = off + 1
+    off
+
+// How many of the probe's four answers match the published values.
 @tier(embedded)
 fn score() -> Int
     var n = 0
@@ -32,18 +68,21 @@ fn score() -> Int
     if check_value() == 0xe3069283
         n = n + 1
     // No bytes: the initial state and the final xor cancel.
-    if crc.crc32c_finish(crc.crc32c_start()) == 0
+    if crcbits.crc32c_finish(crcbits.crc32c_start()) == 0
         n = n + 1
     // Only the low eight bits of a byte are folded in.
-    if crc.crc32c_step(crc.crc32c_start(), 0x131) == crc.crc32c_step(crc.crc32c_start(), 0x31)
+    if crcbits.crc32c_step(crcbits.crc32c_start(), 0x131) == crcbits.crc32c_step(crcbits.crc32c_start(), 0x31)
+        n = n + 1
+    // The five other algorithms' check values.
+    if others_off() == 0
         n = n + 1
     n
 
 @tier(rt)
 fn main() [hw, time]
     bsp.board.init()
-    // 3 is the number of checks in `score`.
-    if score() == 3
+    // 4 is the number of checks in `score`.
+    if score() == 4
         hal.uart.write("PASS: crc-embedded\n")
     else
         hal.uart.write("FAIL: crc-embedded\n")
