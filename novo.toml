@@ -1,6 +1,6 @@
 [package]
 name        = "crc-nv"
-version     = "0.1.8"
+version     = "0.2.0"
 description = "Cyclic redundancy checks, table driven: CRC-16/CCITT-FALSE, CRC-16/MODBUS, CRC-16/XMODEM, CRC-16/ARC, CRC-16/X-25, CRC-16/MCRF4XX, CRC-8/NRSC-5, CRC-32, CRC-32/BZIP2, CRC-32C and CRC-64/XZ, with seven of them also in a form that needs no heap.  Each algorithm is fully specified and asserted against its published check value, and the running state is an Int, so a message can arrive in pieces."
 license     = "Apache-2.0"
 stability   = "experimental"

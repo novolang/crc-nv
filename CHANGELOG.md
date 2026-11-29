@@ -4,7 +4,7 @@ Newest first.  Below `1.0.0` a breaking change bumps the **minor**
 number and a compatible one the **patch**; see [Version numbers in the
 Orbit package registry](https://novo-lang.org/docs/registry/semver.html).
 
-## 0.1.8 — 2026-11-29
+## 0.2.0 — 2026-11-29
 
 - **The 8-bit and the 16-bit constructors build no table.**  `crc16_xmodem().checksum(key)`
   over a 24-byte key took 16 ms for 20,000 calls against 3 ms for a hand-written
@@ -12,7 +12,11 @@ Orbit package registry](https://novo-lang.org/docs/registry/semver.html).
   `crc16_modbus`, `crc16_xmodem`, `crc16_arc`, `crc16_x25`, `crc16_mcrf4xx` and
   `crc8_nrsc5` hold the generator and fold a byte in eight steps (2 ms for the same
   calls); a message of 256 bytes or more builds its table for the call.  The answers
-  are unchanged.  The `Crc` struct has a field `poly`.
+  are unchanged.
+
+*Breaking:* the public struct `Crc` has a field `poly`, so a program that
+writes a `Crc { ... }` literal names it.  A program that takes its `Crc`
+from a constructor (`crc32()`, `crc16_xmodem()`, …) is not affected.
 
 ## 0.1.7 — 2026-11-29
 
